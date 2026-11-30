@@ -1,17 +1,19 @@
-# Keep every formula on the latest release of its source repository, with no secret: every
-# 30 minutes, scripts/bump.sh reads the latest published release through the API. For each formula
-# that is behind, this job pushes `bump/<formula>-<version>`, opens the pull request
-# `chore(<formula>): bump to X.Y.Z`, runs the required checks on it, and squash-merges it once they
-# pass. Private source repositories and repositories without a release are skipped.
+# Keep every formula on the latest release of its source repository: every 30 minutes,
+# scripts/bump.sh reads the latest published release through the API. For each formula that is
+# behind, this job pushes `bump/<formula>-<version>`, opens the pull request
+# `chore(<formula>): bump to X.Y.Z`, waits for the required checks (not the best-effort macOS
+# test) and squash-merges it. Private source repositories and repositories without a release are
+# skipped. The `main` ruleset (pull request + required checks) applies unchanged: no bypass.
 #
-# Everything uses the default GITHUB_TOKEN, so the `main` ruleset (pull request + required checks)
-# applies as for anyone. A pull request opened with GITHUB_TOKEN starts no `pull_request` workflow,
-# but `workflow_dispatch` is allowed: the job dispatches CI (ci.yml) and the title check
-# (bump-title.yml) on the bump branch, and their check runs land on its head commit under the
-# required names. It waits for the required checks only (the best-effort macOS test is not one).
-# If a check fails, the pull request stays open and the run fails.
-# Idempotent: a run with nothing to bump changes nothing, and an open bump pull request for the
-# same version is reused (its checks dispatched again) instead of opening a second one.
+# With the organization's GitHub App (RELEASE_APP_ID / RELEASE_APP_KEY), the branch is pushed and
+# the pull request opened and merged as the App, so its normal pull_request checks run and count.
+# Without it, GITHUB_TOKEN is used: its pull request starts no pull_request workflow, so the job
+# dispatches CI (ci.yml) and the title check (bump-title.yml) on the branch instead, but GitHub
+# doesn't count dispatched runs toward a pull request's required checks, so the merge is refused,
+# the run fails and the pull request stays open for a maintainer.
+# Failed checks leave the pull request open and fail the run. Idempotent: a run with nothing to bump
+# changes nothing, and an open bump pull request for the same version is reused (its branch
+# rewritten, its checks run again) instead of opening a second one.
 name: Bump
 
 on:
@@ -33,17 +35,23 @@ jobs:
     permissions:
       contents: write # push bump/* branches
       pull-requests: write # open and merge the bump pull requests
-      actions: write # dispatch CI on the bump branch
+      actions: write # dispatch CI on the bump branch (GITHUB_TOKEN path)
+      checks: read # read the bump pull request's checks with GITHUB_TOKEN (App path)
+      statuses: read
     steps:
-      # With the organization's GitHub App (variable TAP_APP_ID, secret TAP_APP_KEY), the bump pull
-      # request is pushed and opened as the App, so its normal pull_request checks run and count,
-      # and it merges like any pull request. Without it, the GITHUB_TOKEN path below is used.
+      # With the organization's GitHub App (org variable RELEASE_APP_ID and secret RELEASE_APP_KEY,
+      # the ones getauthproxy/cli's release workflow uses), the bump branch is pushed and the pull
+      # request opened and merged as the App: its normal pull_request checks run and count, and the
+      # `main` ruleset applies unchanged (no bypass). The token is limited to this repository with
+      # Contents and Pull requests write. Without the App, the GITHUB_TOKEN path below is used.
       - id: app-token
-        if: vars.TAP_APP_ID != ''
+        if: vars.RELEASE_APP_ID != ''
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.TAP_APP_ID }}
-          private-key: ${{ secrets.TAP_APP_KEY }}
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: homebrew-tap
           permission-contents: write
           permission-pull-requests: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,6 +62,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           USE_APP: ${{ steps.app-token.outputs.token != '' }}
+          READ_TOKEN: ${{ github.token }}
           SERVER: ${{ github.server_url }}
           REPO: ${{ github.repository }}
         run: |
@@ -118,7 +127,7 @@ jobs:
           wait_pr_checks() {
             local checks st missing pending bad deadline=$((SECONDS + 5400))
             while :; do
-              checks="$(gh pr checks "$branch" --json name,bucket 2>/dev/null)" || true
+              checks="$(GH_TOKEN="$READ_TOKEN" gh pr checks "$branch" --json name,bucket 2>/dev/null)" || true
               [ -n "$checks" ] || checks='[]'
               missing=""; pending=""; bad=""
               for name in "actionlint" "zizmor" "changed formulas" "brew / test (ubuntu-latest)" \
@@ -147,16 +156,18 @@ jobs:
             branch="bump/$name-$new"
             title="chore($name): bump to $new"
             echo "::group::$name $old -> $new"
+            # (Re)write the branch on every run: a new head starts the pull request's checks again,
+            # including on a pull request left open by an earlier run or by the GITHUB_TOKEN path.
+            git switch -q -C "$branch" "$base"
+            cp "$stash/$name.rb" "Formula/$name.rb"
+            git add "Formula/$name.rb"
+            git commit -q -m "$title"
+            git push -q --force origin "$branch"
+            git switch -q --detach "$base"
             pr="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')"
             if [ -n "$pr" ]; then
               echo "Reusing the open pull request #$pr"
             else
-              git switch -q -C "$branch" "$base"
-              cp "$stash/$name.rb" "Formula/$name.rb"
-              git add "Formula/$name.rb"
-              git commit -q -m "$title"
-              git push -q --force origin "$branch"
-              git switch -q --detach "$base"
               repo="$(grep -m1 -oE 'github\.com/[^/]+/[^/]+/releases' "$stash/$name.rb" | cut -d/ -f2-3)"
               gh pr create --base main --head "$branch" --title "$title" --body \
                 "Bumps \`$name\` from $old to $new ([release notes](https://github.com/$repo/releases/tag/v$new)): URLs and sha256 from the release's \`SHA256SUMS\`, each archive downloaded and checked. Opened by the [Bump workflow]($SERVER/$REPO/actions/runs/$GITHUB_RUN_ID), which merges it once the required checks pass."
