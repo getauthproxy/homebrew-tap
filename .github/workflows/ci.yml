@@ -78,7 +78,7 @@ jobs:
 
   brew:
     needs: changes
-    uses: ./.github/workflows/validate.yml
+    uses: ./.github/workflows/validate.yml # zizmor: ignore[self-repository] same-commit call
     with:
       formulas: ${{ needs.changes.outputs.formulas }}
     permissions:

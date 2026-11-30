@@ -62,7 +62,7 @@ jobs:
   validate:
     needs: check
     if: needs.check.outputs.formulas != ''
-    uses: ./.github/workflows/validate.yml
+    uses: ./.github/workflows/validate.yml # zizmor: ignore[self-repository] same-commit call
     with:
       formulas: ${{ needs.check.outputs.formulas }}
       artifact: bumped-formulas
