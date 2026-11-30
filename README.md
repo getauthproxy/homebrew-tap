@@ -41,9 +41,10 @@ no bottle. Each release also has a signed build-provenance attestation you can c
 
 The [Bump](.github/workflows/bump.yml) workflow checks every 30 minutes for a newer release of
 each source repository. When it finds one, it rewrites the formula's URLs and checksums from the
-release's `SHA256SUMS` ([`scripts/bump.sh`](scripts/bump.sh)), runs `brew style`,
-`brew audit --strict --online`, `brew install` and `brew test` on macOS and Linux, and only then
-commits the bump to `main`. Pull requests go through the same checks ([CI](.github/workflows/ci.yml)).
+release's `SHA256SUMS` ([`scripts/bump.sh`](scripts/bump.sh)) and opens a pull request,
+`chore(<formula>): bump to X.Y.Z`. The same checks as any pull request run on it
+([CI](.github/workflows/ci.yml): `brew style`, `brew audit --strict --online`, `brew install` and
+`brew test` on macOS and Linux), and the workflow merges it once they pass. It needs no secret.
 
 To bump by hand: `scripts/bump.sh` (needs an authenticated [`gh`](https://cli.github.com)).
 
