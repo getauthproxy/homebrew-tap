@@ -8,7 +8,8 @@
 # applies as for anyone. A pull request opened with GITHUB_TOKEN starts no `pull_request` workflow,
 # but `workflow_dispatch` is allowed: the job dispatches CI (ci.yml) and the title check
 # (bump-title.yml) on the bump branch, and their check runs land on its head commit under the
-# required names. If a check fails, the pull request stays open and the run fails.
+# required names. It waits for the required checks only (the best-effort macOS test is not one).
+# If a check fails, the pull request stays open and the run fails.
 # Idempotent: a run with nothing to bump changes nothing, and an open bump pull request for the
 # same version is reused (its checks dispatched again) instead of opening a second one.
 name: Bump
@@ -28,7 +29,7 @@ jobs:
   bump:
     name: bump
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 100
     permissions:
       contents: write # push bump/* branches
       pull-requests: write # open and merge the bump pull requests
@@ -75,6 +76,30 @@ jobs:
             echo "$id"
           }
 
+          # Wait for the required jobs of a CI run (the ruleset's checks), not the best-effort macOS
+          # one: its runner may never start. Jobs of the reusable workflow appear only once
+          # "changed formulas" is done, so wait until every required name is listed and completed.
+          wait_required() {
+            local run="$1" jobs missing pending bad deadline=$((SECONDS + 5400))
+            while :; do
+              jobs="$(gh run view "$run" --json jobs --jq '.jobs')"
+              missing=""; pending=""; bad=""
+              for name in "actionlint" "zizmor" "changed formulas" "brew / test (ubuntu-latest)"; do
+                st="$(jq -r --arg n "$name" 'map(select(.name == $n))[0] | if . == null then "missing" else .status + " " + (.conclusion // "") end' <<<"$jobs")"
+                case "$st" in
+                  missing) missing="$missing $name;" ;;
+                  "completed success" | "completed skipped") ;;
+                  completed*) bad="$bad $name ($st);" ;;
+                  *) pending="$pending $name;" ;;
+                esac
+              done
+              if [ -n "$bad" ]; then echo "::error::required checks failed:$bad" >&2; return 1; fi
+              if [ -z "$missing$pending" ]; then return 0; fi
+              if [ "$SECONDS" -ge "$deadline" ]; then echo "::error::timed out waiting for:$missing$pending" >&2; return 1; fi
+              sleep 20
+            done
+          }
+
           failed=0
           while read -r name old new <&3; do
             branch="bump/$name-$new"
@@ -98,8 +123,7 @@ jobs:
             ci="$(dispatch ci.yml)"
             title_run="$(dispatch bump-title.yml -f title="$(gh pr view "$branch" --json title --jq .title)")"
             echo "CI run $ci, title run $title_run on $head"
-            # macOS runners can queue for a long time; the job timeout is the backstop.
-            if timeout 6000 gh run watch "$ci" --exit-status --interval 30 >/dev/null &&
+            if wait_required "$ci" &&
               gh run watch "$title_run" --exit-status --interval 10 >/dev/null; then
               gh pr merge "$branch" --squash --delete-branch --match-head-commit "$head"
               echo "- $name: $old → $new, merged" >> "$GITHUB_STEP_SUMMARY"
