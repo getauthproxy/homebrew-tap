@@ -43,8 +43,13 @@ The [Bump](.github/workflows/bump.yml) workflow checks every 30 minutes for a ne
 each source repository. When it finds one, it rewrites the formula's URLs and checksums from the
 release's `SHA256SUMS` ([`scripts/bump.sh`](scripts/bump.sh)) and opens a pull request,
 `chore(<formula>): bump to X.Y.Z`. The same checks as any pull request run on it
-([CI](.github/workflows/ci.yml): `brew style`, `brew audit --strict --online`, `brew install` and
-`brew test` on macOS and Linux), and the workflow merges it once they pass. It needs no secret.
+([CI](.github/workflows/ci.yml)), and the workflow merges it once they pass. It needs no secret.
+
+The required checks run on Linux: `brew style`, `brew readall` and `brew audit --strict --online`
+for every OS and architecture, the sha256 of every platform's archive (the macOS ones downloaded
+and checked too), then `brew install` and `brew test`. The same install and test also run on a real
+Mac, as a best-effort check that never blocks a pull request or a bump: GitHub's macOS runners
+are sometimes unavailable.
 
 To bump by hand: `scripts/bump.sh` (needs an authenticated [`gh`](https://cli.github.com)).
 
