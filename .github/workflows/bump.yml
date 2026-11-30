@@ -1,0 +1,99 @@
+# Keep every formula on the latest release of its source repository, with no cross-repository
+# secret: every 30 minutes, scripts/bump.sh reads the latest published release through the API;
+# when a formula is behind, the bumped formula is validated on macOS and Linux (validate.yml) and
+# only then committed to main as `chore(<formula>): bump to X.Y.Z`. Private source repositories
+# and repositories without a release are skipped. A run with nothing to bump changes nothing.
+#
+# The push uses the default GITHUB_TOKEN, which the `main` ruleset lets GitHub Actions bypass.
+# Pushes made with it start no other workflow, which is why validation happens here first.
+name: Bump
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: bump
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  check:
+    name: check releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      bumped: ${{ steps.bump.outputs.bumped }}
+      formulas: ${{ steps.bump.outputs.formulas }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bumped="$(scripts/bump.sh)"
+          formulas=""
+          while read -r name _; do
+            [ -n "$name" ] && formulas="$formulas Formula/$name.rb"
+          done <<<"$bumped"
+          {
+            echo "bumped<<EOF"
+            echo "$bumped"
+            echo "EOF"
+            echo "formulas=${formulas# }"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Bump"
+            if [ -n "$bumped" ]; then echo '```'; echo "$bumped"; echo '```'; else echo "Every formula is up to date."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - if: steps.bump.outputs.formulas != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bumped-formulas
+          path: Formula/
+          retention-days: 1
+
+  validate:
+    needs: check
+    if: needs.check.outputs.formulas != ''
+    uses: ./.github/workflows/validate.yml
+    with:
+      formulas: ${{ needs.check.outputs.formulas }}
+      artifact: bumped-formulas
+    permissions:
+      contents: read
+
+  commit:
+    name: commit to main
+    needs: [check, validate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true # zizmor: ignore[artipacked] this job pushes, and uploads nothing
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bumped-formulas
+          path: Formula
+      - name: Commit and push
+        env:
+          BUMPED: ${{ needs.check.outputs.bumped }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          while read -r name old new; do
+            [ -n "$name" ] || continue
+            git add "Formula/$name.rb"
+            git commit -m "chore($name): bump to $new" -m "From $old, by the Bump workflow."
+          done <<<"$BUMPED"
+          # Fails if main moved since the check; the next scheduled run starts over.
+          git push origin HEAD:main
