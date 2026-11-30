@@ -1,0 +1,35 @@
+# The `title / conventional commit` check for bump pull requests. Those are opened by the Bump
+# workflow with GITHUB_TOKEN, which starts no `pull_request` workflow (so pr-title.yml never runs
+# on them); bump.yml dispatches this on the bump branch with the pull request's title instead. Same
+# rule as the organization's reusable PR title check. Dispatch only: a skipped job of this name on a
+# human pull request could otherwise stand in for the real check.
+name: Bump PR title
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: Title of the bump pull request on this branch.
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  title:
+    name: title / conventional commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Check the title
+        env:
+          TITLE: ${{ inputs.title }}
+        run: |
+          types='feat|fix|perf|docs|chore|ci|refactor|test|build|style|revert'
+          if printf '%s' "$TITLE" | grep -qE "^($types)(\([a-z0-9._/-]+\))?!?: [^ ].*$"; then
+            echo "OK: $TITLE"
+            exit 0
+          fi
+          echo "::error::The pull request title is not a Conventional Commit: $TITLE" >&2
+          exit 1
