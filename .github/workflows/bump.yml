@@ -35,12 +35,25 @@ jobs:
       pull-requests: write # open and merge the bump pull requests
       actions: write # dispatch CI on the bump branch
     steps:
+      # With the organization's GitHub App (variable TAP_APP_ID, secret TAP_APP_KEY), the bump pull
+      # request is pushed and opened as the App, so its normal pull_request checks run and count,
+      # and it merges like any pull request. Without it, the GITHUB_TOKEN path below is used.
+      - id: app-token
+        if: vars.TAP_APP_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.TAP_APP_ID }}
+          private-key: ${{ secrets.TAP_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
           persist-credentials: true # zizmor: ignore[artipacked] this job pushes, and uploads nothing
       - name: Bump, open the pull requests, check and merge them
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          USE_APP: ${{ steps.app-token.outputs.token != '' }}
           SERVER: ${{ github.server_url }}
           REPO: ${{ github.repository }}
         run: |
@@ -100,6 +113,35 @@ jobs:
             done
           }
 
+          # Same, for the pull request's own checks (App path): every required check reported and
+          # passed. The title check is required here too.
+          wait_pr_checks() {
+            local checks st missing pending bad deadline=$((SECONDS + 5400))
+            while :; do
+              checks="$(gh pr checks "$branch" --json name,bucket 2>/dev/null)" || true
+              [ -n "$checks" ] || checks='[]'
+              missing=""; pending=""; bad=""
+              for name in "actionlint" "zizmor" "changed formulas" "brew / test (ubuntu-latest)" \
+                "title / conventional commit"; do
+                st="$(jq -r --arg n "$name" 'map(select(.name == $n) | .bucket)
+                  | if length == 0 then "missing"
+                    elif any(. == "fail" or . == "cancel") then "fail"
+                    elif all(. == "pass" or . == "skipping") then "pass"
+                    else "pending" end' <<<"$checks")"
+                case "$st" in
+                  missing) missing="$missing $name;" ;;
+                  pass) ;;
+                  fail) bad="$bad $name;" ;;
+                  *) pending="$pending $name;" ;;
+                esac
+              done
+              if [ -n "$bad" ]; then echo "::error::required checks failed:$bad" >&2; return 1; fi
+              if [ -z "$missing$pending" ]; then return 0; fi
+              if [ "$SECONDS" -ge "$deadline" ]; then echo "::error::timed out waiting for:$missing$pending" >&2; return 1; fi
+              sleep 20
+            done
+          }
+
           failed=0
           while read -r name old new <&3; do
             branch="bump/$name-$new"
@@ -120,15 +162,33 @@ jobs:
                 "Bumps \`$name\` from $old to $new ([release notes](https://github.com/$repo/releases/tag/v$new)): URLs and sha256 from the release's \`SHA256SUMS\`, each archive downloaded and checked. Opened by the [Bump workflow]($SERVER/$REPO/actions/runs/$GITHUB_RUN_ID), which merges it once the required checks pass."
             fi
             head="$(gh pr view "$branch" --json headRefOid --jq .headRefOid)"
-            ci="$(dispatch ci.yml)"
-            title_run="$(dispatch bump-title.yml -f title="$(gh pr view "$branch" --json title --jq .title)")"
-            echo "CI run $ci, title run $title_run on $head"
-            if wait_required "$ci" &&
-              gh run watch "$title_run" --exit-status --interval 10 >/dev/null; then
-              gh pr merge "$branch" --squash --delete-branch --match-head-commit "$head"
-              echo "- $name: $old → $new, merged" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$USE_APP" = true ]; then
+              # Opened as the App: the pull_request workflows run on their own. Wait for the
+              # required checks to be reported, then for them to finish.
+              checks_ok=false
+              wait_pr_checks && checks_ok=true
             else
-              echo "::error::checks failed for $branch: the pull request stays open ($SERVER/$REPO/actions/runs/$ci)"
+              # GITHUB_TOKEN: its pull request starts no pull_request workflow; dispatch them. GitHub
+              # doesn't count dispatched runs toward the pull request's required checks, so the merge
+              # below is refused and the run fails, leaving the pull request open for a person.
+              ci="$(dispatch ci.yml)"
+              title_run="$(dispatch bump-title.yml -f title="$(gh pr view "$branch" --json title --jq .title)")"
+              echo "CI run $ci, title run $title_run on $head"
+              checks_ok=false
+              if wait_required "$ci" && gh run watch "$title_run" --exit-status --interval 10 >/dev/null; then
+                checks_ok=true
+              fi
+            fi
+            if $checks_ok; then
+              if gh pr merge "$branch" --squash --delete-branch --match-head-commit "$head"; then
+                echo "- $name: $old → $new, merged" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "::error::$branch passed its checks but could not be merged: the pull request stays open"
+                echo "- $name: $old → $new, **not merged** (pull request left open)" >> "$GITHUB_STEP_SUMMARY"
+                failed=1
+              fi
+            else
+              echo "::error::checks failed or not mergeable for $branch: the pull request stays open"
               echo "- $name: $old → $new, **checks failed**, pull request left open" >> "$GITHUB_STEP_SUMMARY"
               failed=1
             fi

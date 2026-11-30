@@ -43,7 +43,11 @@ The [Bump](.github/workflows/bump.yml) workflow checks every 30 minutes for a ne
 each source repository. When it finds one, it rewrites the formula's URLs and checksums from the
 release's `SHA256SUMS` ([`scripts/bump.sh`](scripts/bump.sh)) and opens a pull request,
 `chore(<formula>): bump to X.Y.Z`. The same checks as any pull request run on it
-([CI](.github/workflows/ci.yml)), and the workflow merges it once they pass. It needs no secret.
+([CI](.github/workflows/ci.yml)), and the workflow merges it once they pass. It needs no secret by default. GitHub doesn't count checks started by the workflow's own token
+toward a pull request, so that run stops before the merge and leaves the pull request for a
+maintainer. With the organization's GitHub App configured (variable `TAP_APP_ID`, secret
+`TAP_APP_KEY`), the pull request is opened as the App, its normal checks run, and the workflow
+merges it.
 
 The required checks run on Linux: `brew style`, `brew readall` and `brew audit --strict --online`
 for every OS and architecture, the sha256 of every platform's archive (the macOS ones downloaded
