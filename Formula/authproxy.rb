@@ -13,23 +13,23 @@ class Authproxy < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/getauthproxy/cli/releases/download/v0.2.0/authproxy-aarch64-apple-darwin.tar.gz"
-      sha256 "13addb837c359524a8d95869cdd303264944b73f50192dc288a26c70929fb221"
+      url "https://github.com/getauthproxy/cli/releases/download/v0.3.0/authproxy-aarch64-apple-darwin.tar.gz"
+      sha256 "345e72543c2cd21cda601ac85366e5f7e7df1fa281e612a6ce858f54f25d9fb3"
     end
     on_intel do
-      url "https://github.com/getauthproxy/cli/releases/download/v0.2.0/authproxy-x86_64-apple-darwin.tar.gz"
-      sha256 "6798c83b4f5f96c7a10b6c70321fd963d0298d03d9a833dd111005029d874088"
+      url "https://github.com/getauthproxy/cli/releases/download/v0.3.0/authproxy-x86_64-apple-darwin.tar.gz"
+      sha256 "86ca28fe4d3b138f1653c170e5a7ebd6660174e11d9dcd272b0f25b5af99afac"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/getauthproxy/cli/releases/download/v0.2.0/authproxy-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "3cd86150db0752b6a3c38d31d103c0642e7ab68fff4a29a00ad75f80ec9f000c"
+      url "https://github.com/getauthproxy/cli/releases/download/v0.3.0/authproxy-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "74adecb27bba549b6b3e4c79a43dd9e7f01471c8539521a2bf921a8a0224dfcb"
     end
     on_intel do
-      url "https://github.com/getauthproxy/cli/releases/download/v0.2.0/authproxy-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "67881a5d31afa6be5bb54c925b3f064eb3d86c44913b332bd31d3f6cb126f6c1"
+      url "https://github.com/getauthproxy/cli/releases/download/v0.3.0/authproxy-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "6075cd7442514d681b974035cd6b19f237b582b031de71cfa5032ba22af1651e"
     end
   end
 

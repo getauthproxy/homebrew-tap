@@ -43,9 +43,20 @@ no bottle. Each release also has a signed build-provenance attestation you can c
 
 The [Bump](.github/workflows/bump.yml) workflow checks every 30 minutes for a newer release of
 each source repository. When it finds one, it rewrites the formula's URLs and checksums from the
-release's `SHA256SUMS` ([`scripts/bump.sh`](scripts/bump.sh)), runs `brew style`,
-`brew audit --strict --online`, `brew install` and `brew test` on macOS and Linux, and only then
-commits the bump to `main`. Pull requests go through the same checks ([CI](.github/workflows/ci.yml)).
+release's `SHA256SUMS` ([`scripts/bump.sh`](scripts/bump.sh)) and opens a pull request,
+`chore(<formula>): bump to X.Y.Z`. The same checks as any pull request run on it
+([CI](.github/workflows/ci.yml)), and the workflow merges it once they pass. It needs no secret by default. GitHub doesn't count checks started by the workflow's own token
+toward a pull request, so that run stops before the merge and leaves the pull request for a
+maintainer. With the organization's GitHub App configured (organization variable
+`RELEASE_APP_ID`, secret `RELEASE_APP_KEY`, App installed on this repository with Contents and
+Pull requests read and write), the pull request is opened as the App, its normal checks run, and
+the workflow merges it.
+
+The required checks run on Linux: `brew style`, `brew readall` and `brew audit --strict --online`
+for every OS and architecture, the sha256 of every platform's archive (the macOS ones downloaded
+and checked too), then `brew install` and `brew test`. The same install and test also run on a real
+Mac, as a best-effort check that never blocks a pull request or a bump: GitHub's macOS runners
+are sometimes unavailable.
 
 To bump by hand: `scripts/bump.sh` (needs an authenticated [`gh`](https://cli.github.com)).
 

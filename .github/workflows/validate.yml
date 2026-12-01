@@ -1,5 +1,9 @@
-# Reusable: validate formulas the way a user installs them, on macOS and Linux.
-# Style, strict online audit, checksums of every platform's archive, install, and the formula test.
+# Reusable: validate formulas the way a user installs them.
+# `linux` is the gate (the required check): style, strict online audit and a load of every
+# OS/arch variant, the sha256 of every platform's archive (the macOS ones included, downloaded and
+# checked on Linux), then the real install and formula test. `macos` installs and tests on a real
+# Mac as a best-effort extra: GitHub's macOS runners sometimes never start, so it is not required,
+# can't fail the workflow, and the Bump workflow doesn't wait for it.
 # Called by ci.yml (pull requests, main) and bump.yml (before a bump is committed).
 name: Validate formulas (reusable)
 
@@ -18,13 +22,9 @@ on:
 permissions: {}
 
 jobs:
-  test:
-    name: test (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+  linux:
+    name: test (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
@@ -64,12 +64,62 @@ jobs:
       - name: brew style
         if: inputs.formulas != ''
         run: read -ra names <<<"$NAMES" && brew style "${names[@]}"
-      - name: Checksums of every platform's archive
-        if: inputs.formulas != '' && runner.os == 'Linux'
-        run: read -ra files <<<"$FORMULAS" && scripts/bump.sh --verify "${files[@]}"
-      - name: brew audit --strict --online
+      - name: brew readall (every OS and architecture)
         if: inputs.formulas != ''
-        run: read -ra names <<<"$NAMES" && brew audit --strict --online --formula "${names[@]}"
+        run: brew readall --os all --arch all getauthproxy/tap
+      - name: brew audit --strict --online (every OS and architecture)
+        if: inputs.formulas != ''
+        run: read -ra names <<<"$NAMES" && brew audit --strict --online --os all --arch all --formula "${names[@]}"
+      - name: sha256 of every platform's archive (macOS ones too)
+        if: inputs.formulas != ''
+        run: read -ra files <<<"$FORMULAS" && scripts/bump.sh --verify "${files[@]}"
+      - name: brew install
+        if: inputs.formulas != ''
+        run: read -ra names <<<"$NAMES" && brew install --formula "${names[@]}"
+      - name: brew test
+        if: inputs.formulas != ''
+        run: read -ra names <<<"$NAMES" && brew test "${names[@]}"
+
+  macos:
+    name: test (macos-latest, best effort)
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      FORMULAS: ${{ inputs.formulas }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: inputs.artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: Formula
+      - name: Link this checkout as getauthproxy/tap
+        if: inputs.formulas != ''
+        run: |
+          # Homebrew is preinstalled on both images, but not on PATH on Linux.
+          if ! command -v brew >/dev/null; then
+            echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
+            export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
+          fi
+          brew --version
+          taps="$(brew --repository)/Library/Taps/getauthproxy"
+          mkdir -p "$taps"
+          ln -sfn "$GITHUB_WORKSPACE" "$taps/homebrew-tap"
+          # Homebrew 7 loads third-party taps only once trusted (`brew install <tap>/<name>`
+          # trusts the formula it names; CI calls audit and test first).
+          if brew help trust >/dev/null 2>&1; then brew trust --tap getauthproxy/tap; fi
+          names=""
+          read -ra files <<<"$FORMULAS"
+          for f in "${files[@]}"; do names="$names getauthproxy/tap/$(basename "$f" .rb)"; done
+          echo "NAMES=$names" >> "$GITHUB_ENV"
       - name: brew install
         if: inputs.formulas != ''
         run: read -ra names <<<"$NAMES" && brew install --formula "${names[@]}"
