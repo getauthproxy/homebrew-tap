@@ -6,11 +6,13 @@ silicon and Intel) and Linux (x86_64 and arm64).
 | Formula | Installs | Source |
 |---------|----------|--------|
 | `authproxy` | The `authproxy` CLI for the AuthProxy control plane | [getauthproxy/cli](https://github.com/getauthproxy/cli) |
+| `authproxy-connector` | The AuthProxy Tunnel connector: serve a private app behind AuthProxy, no public URL | [getauthproxy/connector](https://github.com/getauthproxy/connector) |
 
 ## Install
 
 ```bash
 brew install getauthproxy/tap/authproxy
+brew install getauthproxy/tap/authproxy-connector   # the Tunnel connector
 ```
 
 This taps `getauthproxy/tap` and installs the binary from the project's GitHub release, checked
